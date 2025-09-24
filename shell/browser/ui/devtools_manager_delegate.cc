@@ -10,8 +10,10 @@
 #include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/json/json_writer.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/values.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_frontend_host.h"
@@ -28,6 +30,7 @@
 #include "shell/browser/electron_browser_context.h"
 #include "shell/common/electron_paths.h"
 #include "third_party/inspector_protocol/crdtp/dispatch.h"
+#include "third_party/inspector_protocol/crdtp/json.h"
 #include "ui/base/resource/resource_bundle.h"
 
 namespace electron {
@@ -82,6 +85,7 @@ std::unique_ptr<content::DevToolsSocketFactory> CreateSocketFactory() {
 }
 
 const char kBrowserCloseMethod[] = "Browser.close";
+const char kTargetGetBrowserContextsMethod[] = "Target.getBrowserContexts";
 
 }  // namespace
 
@@ -107,6 +111,7 @@ void DevToolsManagerDelegate::HandleCommand(
     NotHandledCallback callback) {
   crdtp::Dispatchable dispatchable(crdtp::SpanFrom(message));
   DCHECK(dispatchable.ok());
+  
   if (crdtp::SpanEquals(crdtp::SpanFrom(kBrowserCloseMethod),
                         dispatchable.Method())) {
     // In theory, we should respond over the protocol saying that the
@@ -119,6 +124,32 @@ void DevToolsManagerDelegate::HandleCommand(
         FROM_HERE, base::BindOnce([]() { Browser::Get()->Quit(); }));
     return;
   }
+  
+  if (crdtp::SpanEquals(crdtp::SpanFrom(kTargetGetBrowserContextsMethod),
+                        dispatchable.Method())) {
+    // Handle Target.getBrowserContexts method
+    // According to the DevTools Protocol specification, this method should only
+    // return browser contexts created with Target.createBrowserContext.
+    // Since Electron doesn't currently implement Target.createBrowserContext,
+    // we return an empty array.
+    base::Value::Dict response;
+    response.Set("id", dispatchable.CallId());
+    
+    base::Value::Dict result;
+    base::Value::List browser_context_ids;
+    // Empty array since no contexts were created via Target.createBrowserContext
+    result.Set("browserContextIds", std::move(browser_context_ids));
+    
+    response.Set("result", std::move(result));
+    
+    std::string json_response;
+    if (base::JSONWriter::Write(response, &json_response)) {
+      channel->DispatchProtocolMessage(
+          base::as_byte_span(json_response));
+    }
+    return;
+  }
+  
   std::move(callback).Run(message);
 }
 
